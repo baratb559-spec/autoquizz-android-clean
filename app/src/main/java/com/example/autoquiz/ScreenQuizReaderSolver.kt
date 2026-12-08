@@ -52,7 +52,9 @@ class ScreenQuizReaderSolver(
             conn.outputStream.use { os ->
                 os.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
 
             val responseText = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(responseText)
@@ -63,8 +65,6 @@ class ScreenQuizReaderSolver(
             val text = parts.optJSONObject(0)?.optString("text")?.trim()?.uppercase() ?: return null
 
             listOf("A", "B", "C", "D").firstOrNull { text.contains(it) }
-        } catch (_: Exception) {
-            null
         } finally {
             conn.disconnect()
         }
