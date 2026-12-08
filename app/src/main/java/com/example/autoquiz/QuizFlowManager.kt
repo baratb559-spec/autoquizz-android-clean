@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class QuizFlowManager(
     private val captureScreen: () -> Bitmap?,
@@ -16,38 +17,54 @@ class QuizFlowManager(
 ) {
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+    private val inFlight = AtomicBoolean(false)
+
+    @Volatile
     private var running = false
     private var interval = 1000L
 
     private val loopRunnable = object : Runnable {
         override fun run() {
             if (!running) return
-            executor.execute {
-                try {
-                    onStatusUpdate("Mengambil layar...")
-                    val bmp = captureScreen()
-                    if (bmp == null) {
-                        onStatusUpdate("Menunggu frame layar...")
-                    } else {
-                        onStatusUpdate("Menganalisis soal...")
-                        val answer = solver.solveFromBitmap(bmp)
-                        if (answer != null) {
-                            onStatusUpdate("Jawaban: $answer")
-                            if (autoClick) {
-                                clickOption(answer)
-                            }
+
+            if (inFlight.compareAndSet(false, true)) {
+                executor.execute {
+                    var bmp: Bitmap? = null
+                    try {
+                        if (!running) return@execute
+                        onStatusUpdate("Mengambil layar...")
+                        bmp = captureScreen()
+                        if (bmp == null) {
+                            onStatusUpdate("Menunggu frame layar...")
                         } else {
-                            onStatusUpdate("Jawaban belum terdeteksi")
+                            onStatusUpdate("Menganalisis soal...")
+                            val answer = solver.solveFromBitmap(
+                                bitmap = bmp,
+                                onStatus = onStatusUpdate
+                            )
+                            if (answer != null) {
+                                onStatusUpdate("Jawaban: $answer")
+                                if (autoClick) {
+                                    clickOption(answer)
+                                }
+                            } else {
+                                onStatusUpdate("Jawaban belum terdeteksi")
+                            }
                         }
-                        bmp.recycle()
-                    }
-                } catch (e: Exception) {
-                    onStatusUpdate("Error: ${e.message ?: "gagal proses"}")
-                } finally {
-                    if (running) {
-                        handler.postDelayed(this, interval)
+                    } catch (e: Exception) {
+                        onStatusUpdate("Error: ${e.message ?: "gagal proses"}")
+                    } finally {
+                        if (bmp != null && !bmp.isRecycled) {
+                            bmp.recycle()
+                        }
+                        inFlight.set(false)
+                        if (running) {
+                            handler.postDelayed(this, interval)
+                        }
                     }
                 }
+            } else if (running) {
+                handler.postDelayed(this, interval)
             }
         }
     }
@@ -72,6 +89,7 @@ class QuizFlowManager(
         if (running) return
         running = true
         interval = intervalMs
+        handler.removeCallbacks(loopRunnable)
         handler.post(loopRunnable)
     }
 
