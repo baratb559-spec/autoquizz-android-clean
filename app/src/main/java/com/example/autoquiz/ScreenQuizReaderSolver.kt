@@ -1,4 +1,4 @@
-package com.example.autoquiz.R
+package com.example.autoquiz
 
 import android.graphics.Bitmap
 import android.util.Base64
