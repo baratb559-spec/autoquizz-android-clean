@@ -25,6 +25,9 @@ class ScreenCapturer(
     private val width: Int
     private val height: Int
 
+    @Volatile
+    private var released = false
+
     init {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
@@ -45,7 +48,7 @@ class ScreenCapturer(
             }
         }, Handler(Looper.getMainLooper()))
 
-        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "AutoQuizDisplay",
             width,
@@ -59,22 +62,38 @@ class ScreenCapturer(
     }
 
     fun captureBitmap(): Bitmap? {
-        val image = imageReader.acquireLatestImage() ?: return null
+        if (released) return null
+        val image = try {
+            imageReader.acquireLatestImage()
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        var rawBitmap: Bitmap? = null
         return try {
             val plane = image.planes[0]
             val buffer = plane.buffer
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            val rowPadding = rowStride - pixelStride * width
+            val rowPadding = (rowStride - pixelStride * width).coerceAtLeast(0)
+            val paddedWidth = (width + rowPadding / pixelStride.coerceAtLeast(1)).coerceAtLeast(1)
 
-            val bitmap = Bitmap.createBitmap(
-                width + rowPadding / pixelStride,
+            rawBitmap = Bitmap.createBitmap(
+                paddedWidth,
                 height,
                 Bitmap.Config.ARGB_8888
             )
-            bitmap.copyPixelsFromBuffer(buffer)
-            Bitmap.createBitmap(bitmap, 0, 0, width, height)
+            buffer.rewind()
+            rawBitmap.copyPixelsFromBuffer(buffer)
+
+            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, width, height)
+            if (cropped !== rawBitmap) {
+                rawBitmap.recycle()
+                rawBitmap = null
+            }
+            cropped
         } catch (_: Exception) {
+            rawBitmap?.recycle()
             null
         } finally {
             image.close()
@@ -82,8 +101,19 @@ class ScreenCapturer(
     }
 
     fun release() {
-        virtualDisplay?.release()
-        imageReader.close()
-        mediaProjection?.stop()
+        if (released) return
+        released = true
+        try {
+            virtualDisplay?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            imageReader.close()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaProjection?.stop()
+        } catch (_: Exception) {
+        }
     }
 }
