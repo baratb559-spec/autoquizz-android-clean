@@ -20,7 +20,7 @@ class ScreenQuizReaderSolver(
         val base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
 
         val endpoint =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$cleanKey"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=$cleanKey"
 
         val payload = JSONObject().apply {
             put("contents", JSONArray().apply {
