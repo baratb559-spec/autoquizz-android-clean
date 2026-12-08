@@ -22,12 +22,12 @@ class ScreenQuizReaderSolver(
     )
 
     fun solve(bitmap: Bitmap, onStatus: ((String) -> Unit)? = null): String? {
-        return solveFromBitmap(bitmap = bitmap, apiKey = defaultApiKey, onStatus = onStatus)
+        return solveFromBitmap(bitmap = bitmap, apiKey = this.apiKey, onStatus = onStatus)
     }
 
     fun solveFromBitmap(
         bitmap: Bitmap,
-        apiKey: String = defaultApiKey,
+        apiKey: String = this.apiKey,
         onStatus: ((String) -> Unit)? = null
     ): String? {
         val cleanKey = apiKey.trim()
