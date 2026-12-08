@@ -12,7 +12,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class ScreenQuizReaderSolver(
-    private val defaultApiKey: String = ""
+    private val apiKey: String = ""
 ) {
 
     private val candidateModels = listOf(
