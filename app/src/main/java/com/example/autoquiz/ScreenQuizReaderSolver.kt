@@ -11,7 +11,9 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
-object ScreenQuizReaderSolver {
+class ScreenQuizReaderSolver(
+    private val defaultApiKey: String = ""
+) {
 
     private val candidateModels = listOf(
         "gemini-flash-latest",
@@ -19,7 +21,15 @@ object ScreenQuizReaderSolver {
         "gemini-2.5-flash-lite"
     )
 
-    fun solveFromBitmap(bitmap: Bitmap, apiKey: String, onStatus: ((String) -> Unit)? = null): String? {
+    fun solve(bitmap: Bitmap, onStatus: ((String) -> Unit)? = null): String? {
+        return solveFromBitmap(bitmap = bitmap, apiKey = defaultApiKey, onStatus = onStatus)
+    }
+
+    fun solveFromBitmap(
+        bitmap: Bitmap,
+        apiKey: String = defaultApiKey,
+        onStatus: ((String) -> Unit)? = null
+    ): String? {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) return null
 
