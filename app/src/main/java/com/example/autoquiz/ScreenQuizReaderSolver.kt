@@ -31,7 +31,15 @@ class ScreenQuizReaderSolver(
         onStatus: ((String) -> Unit)? = null
     ): String? {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) return null
+        if (cleanKey.isEmpty()) {
+            onStatus?.invoke("API Key kosong")
+            return null
+        }
+
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            onStatus?.invoke("Gambar layar tidak valid")
+            return null
+        }
 
         val base64Image = bitmapToBase64(bitmap)
 
@@ -57,15 +65,21 @@ class ScreenQuizReaderSolver(
                         }
                     }
                     callResult.statusCode == 503 || callResult.statusCode == 404 -> {
-                        onStatus?.invoke("Pindah ke model cadangan...")
+                        onStatus?.invoke("Model $model (${callResult.statusCode}), pindah cadangan...")
                         break
                     }
+                    callResult.statusCode != null -> {
+                        onStatus?.invoke("Gagal API (HTTP ${callResult.statusCode})")
+                        return null
+                    }
                     else -> {
+                        onStatus?.invoke("Gagal koneksi / respons kosong")
                         return null
                     }
                 }
             }
         }
+        onStatus?.invoke("Semua model gagal merespons")
         return null
     }
 
@@ -93,7 +107,7 @@ class ScreenQuizReaderSolver(
             val textPart = JSONObject().apply {
                 put(
                     "text",
-                    "Jawab soal pilihan ganda pada gambar ini. Balas HANYA dengan satu huruf kapital saja: A, B, C, atau D."
+                    "Baca soal pilihan ganda pada gambar ini dan tentukan opsi yang benar. Jawab HANYA dengan satu huruf saja: A, B, C, atau D."
                 )
             }
             val contentObj = JSONObject().apply {
@@ -113,8 +127,8 @@ class ScreenQuizReaderSolver(
 
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 6_000
-                readTimeout = 8_000
+                connectTimeout = 8_000
+                readTimeout = 10_000
                 doOutput = true
                 setRequestProperty("x-goog-api-key", apiKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -161,14 +175,22 @@ class ScreenQuizReaderSolver(
     }
 
     private fun extractOptionLetter(text: String): String? {
-        val match = Regex("\\b([A-D])\\b", RegexOption.IGNORE_CASE).find(text.trim())
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val singleChar = trimmed.uppercase()
+        if (singleChar in listOf("A", "B", "C", "D")) return singleChar
+
+        val match = Regex("(?:^|[^A-Za-z])([A-Da-d])(?:[^A-Za-z]|$)").find(trimmed)
         return match?.groupValues?.get(1)?.uppercase()
     }
 
     private fun bitmapToBase64(bitmap: Bitmap): String {
-        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 1024)
+        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 1280)
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        if (scaled !== bitmap && !scaled.isRecycled) {
+            scaled.recycle()
+        }
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
