@@ -24,7 +24,6 @@ class MainActivity : AppCompatActivity() {
     private var capturer: ScreenCapturer? = null
     private var flowManager: QuizFlowManager? = null
     private var overlayManager: QuizOverlayManager? = null
-    private var isAutoRunning = false
 
     private val optionCoords = mutableMapOf<String, Pair<Float, Float>>(
         "A" to (0.25f to 0.72f),
@@ -62,42 +61,31 @@ class MainActivity : AppCompatActivity() {
                     val solver = ScreenQuizReaderSolver(apiKey = apiKey)
                     val enableClick = autoClickSwitch.isChecked
 
-flowManager = QuizFlowManager(
-    captureScreen = { capturer?.captureBitmap() },
-    solver = solver,
-    optionCoords = optionCoords,
-    autoClick = enableClick,
-    onStatusUpdate = { msg ->
-        runOnUiThread {
-            statusTv.text = "Status: $msg"
-            overlayManager?.updateStatus(msg)
-        }
-    },
-    onOptionsDetected = { detected ->
-        overlayManager?.updateMarkerPositions(detected)
-    }
-)
+                    flowManager = QuizFlowManager(
+                        captureScreen = { capturer?.captureBitmap() },
+                        solver = solver,
+                        optionCoords = optionCoords,
+                        autoClick = enableClick,
+                        onStatusUpdate = { msg ->
+                            runOnUiThread {
+                                statusTv.text = "Status: $msg"
+                                overlayManager?.updateStatus(msg)
+                            }
+                        }
+                    )
 
                     overlayManager?.hide()
                     overlayManager = QuizOverlayManager(
                         context = applicationContext,
                         optionCoords = optionCoords,
-                        onToggleAuto = {
-                            if (isAutoRunning) {
-                                flowManager?.stopLoop()
-                                isAutoRunning = false
-                                overlayManager?.setRunningState(false)
-                            } else {
-                                flowManager?.startLoop(intervalMs = 1000L)
-                                isAutoRunning = true
-                                overlayManager?.setRunningState(true)
-                            }
+                        onCheckOnce = {
+                            flowManager?.solveOnce()
                         }
                     ).also {
                         it.show(optionCoords)
                     }
 
-                    statusTv.text = "Status: Overlay aktif. Geser marker A-D lalu tekan AUTO"
+                    statusTv.text = "Status: Overlay aktif. Geser marker A-D lalu tekan CEK"
                 }, 300L)
             } else {
                 statusTv.text = "Status: Izin tangkap layar ditolak"
@@ -148,7 +136,6 @@ flowManager = QuizFlowManager(
     }
 
     private fun stopAll() {
-        isAutoRunning = false
         flowManager?.stopLoop()
         overlayManager?.hide()
         capturer?.release()
