@@ -62,18 +62,21 @@ class MainActivity : AppCompatActivity() {
                     val solver = ScreenQuizReaderSolver(apiKey = apiKey)
                     val enableClick = autoClickSwitch.isChecked
 
-                    flowManager = QuizFlowManager(
-                        captureScreen = { capturer?.captureBitmap() },
-                        solver = solver,
-                        optionCoords = optionCoords,
-                        autoClick = enableClick,
-                        onStatusUpdate = { msg ->
-                            runOnUiThread {
-                                statusTv.text = "Status: $msg"
-                                overlayManager?.updateStatus(msg)
-                            }
-                        }
-                    )
+flowManager = QuizFlowManager(
+    captureScreen = { capturer?.captureBitmap() },
+    solver = solver,
+    optionCoords = optionCoords,
+    autoClick = enableClick,
+    onStatusUpdate = { msg ->
+        runOnUiThread {
+            statusTv.text = "Status: $msg"
+            overlayManager?.updateStatus(msg)
+        }
+    },
+    onOptionsDetected = { detected ->
+        overlayManager?.updateMarkerPositions(detected)
+    }
+)
 
                     overlayManager?.hide()
                     overlayManager = QuizOverlayManager(
