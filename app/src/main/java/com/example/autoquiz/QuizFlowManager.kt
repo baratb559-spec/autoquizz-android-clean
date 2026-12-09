@@ -13,7 +13,8 @@ class QuizFlowManager(
     private val solver: ScreenQuizReaderSolver,
     private val optionCoords: MutableMap<String, Pair<Float, Float>>,
     private val autoClick: Boolean,
-    private val onStatusUpdate: (String) -> Unit
+    private val onStatusUpdate: (String) -> Unit,
+    private val onOptionsDetected: ((Map<String, Pair<Float, Float>>) -> Unit)? = null
 ) {
     private val executor = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -21,7 +22,8 @@ class QuizFlowManager(
 
     @Volatile
     private var running = false
-    private var interval = 1000L
+    private var interval = 1200L
+    private var lastValidBitmap: Bitmap? = null
 
     private val loopRunnable = object : Runnable {
         override fun run() {
@@ -29,33 +31,61 @@ class QuizFlowManager(
 
             if (inFlight.compareAndSet(false, true)) {
                 executor.execute {
-                    var bmp: Bitmap? = null
+                    var freshBmp: Bitmap? = null
+                    var bmpToAnalyze: Bitmap? = null
+                    var isCachedFallback = false
+
                     try {
                         if (!running) return@execute
                         onStatusUpdate("Mengambil layar...")
-                        bmp = captureScreen()
-                        if (bmp == null) {
-                            onStatusUpdate("Menunggu frame layar...")
+                        freshBmp = captureScreen()
+
+                        if (freshBmp != null && !freshBmp.isRecycled) {
+                            lastValidBitmap?.let { old ->
+                                if (!old.isRecycled && old !== freshBmp) {
+                                    old.recycle()
+                                }
+                            }
+                            lastValidBitmap = freshBmp.copy(freshBmp.config ?: Bitmap.Config.ARGB_8888, false)
+                            bmpToAnalyze = freshBmp
                         } else {
+                            val cached = lastValidBitmap
+                            if (cached != null && !cached.isRecycled) {
+                                bmpToAnalyze = cached
+                                isCachedFallback = true
+                                onStatusUpdate("Memakai frame terakhir...")
+                            } else {
+                                onStatusUpdate("Menunggu frame layar...")
+                            }
+                        }
+
+                        if (bmpToAnalyze != null && !bmpToAnalyze.isRecycled) {
                             onStatusUpdate("Menganalisis soal...")
-                            val answer = solver.solveFromBitmap(
-                                bitmap = bmp,
+                            val result = solver.detectQuizAndOptions(
+                                bitmap = bmpToAnalyze,
                                 onStatus = onStatusUpdate
                             )
+
+                            if (result.optionCoords.isNotEmpty()) {
+                                optionCoords.putAll(result.optionCoords)
+                                onOptionsDetected?.invoke(result.optionCoords)
+                            }
+
+                            val answer = result.answer
                             if (answer != null) {
                                 onStatusUpdate("Jawaban: $answer")
                                 if (autoClick) {
                                     clickOption(answer)
                                 }
                             } else {
-                                onStatusUpdate("Jawaban belum terdeteksi")
+                                onStatusUpdate(result.statusDetail ?: "Jawaban belum terdeteksi")
                             }
                         }
                     } catch (e: Exception) {
                         onStatusUpdate("Error: ${e.message ?: "gagal proses"}")
                     } finally {
-                        if (bmp != null && !bmp.isRecycled) {
-                            bmp.recycle()
+                        if (!isCachedFallback && freshBmp != null && !freshBmp.isRecycled) {
+                            freshBmp.recycle()
                         }
                         inFlight.set(false)
                         if (running) {
@@ -72,7 +102,7 @@ class QuizFlowManager(
     private fun clickOption(option: String) {
         val ratio = optionCoords[option] ?: return
         val service = QuizAccessibilityService.instance ?: run {
-            onStatusUpdate("Jawaban $option (Accessibility belum aktif)")
+            onStatusUpdate("Jawaban $option (Accessibility aktifkan)")
             return
         }
         val wm = service.getSystemService(WindowManager::class.java)
@@ -85,7 +115,7 @@ class QuizFlowManager(
         service.tapAt(x, y)
     }
 
-    fun startLoop(intervalMs: Long = 1000L) {
+    fun startLoop(intervalMs: Long = 1200L) {
         if (running) return
         running = true
         interval = intervalMs
@@ -96,5 +126,11 @@ class QuizFlowManager(
     fun stopLoop() {
         running = false
         handler.removeCallbacks(loopRunnable)
+        executor.execute {
+            lastValidBitmap?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+            lastValidBitmap = null
+        }
     }
 }
