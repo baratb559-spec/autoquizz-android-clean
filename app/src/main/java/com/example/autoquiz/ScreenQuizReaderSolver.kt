@@ -11,6 +11,12 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class QuizDetectionResult(
+    val answer: String? = null,
+    val optionCoords: Map<String, Pair<Float, Float>> = emptyMap(),
+    val statusDetail: String? = null
+)
+
 class ScreenQuizReaderSolver(
     private val apiKey: String = ""
 ) {
@@ -30,15 +36,23 @@ class ScreenQuizReaderSolver(
         apiKey: String = this.apiKey,
         onStatus: ((String) -> Unit)? = null
     ): String? {
+        return detectQuizAndOptions(bitmap = bitmap, apiKey = apiKey, onStatus = onStatus).answer
+    }
+
+    fun detectQuizAndOptions(
+        bitmap: Bitmap,
+        apiKey: String = this.apiKey,
+        onStatus: ((String) -> Unit)? = null
+    ): QuizDetectionResult {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             onStatus?.invoke("API Key kosong")
-            return null
+            return QuizDetectionResult(statusDetail = "API Key kosong")
         }
 
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-            onStatus?.invoke("Gambar layar tidak valid")
-            return null
+            onStatus?.invoke("Bitmap tidak valid")
+            return QuizDetectionResult(statusDetail = "Bitmap tidak valid")
         }
 
         val base64Image = bitmapToBase64(bitmap)
@@ -54,38 +68,50 @@ class ScreenQuizReaderSolver(
                 )
 
                 when {
-                    callResult.answer != null -> return callResult.answer
+                    callResult.detection != null && callResult.detection.answer != null -> {
+                        return callResult.detection
+                    }
                     callResult.statusCode == 503 && attempt == 1 -> {
-                        onStatus?.invoke("Server padat (503), coba ulang cepat...")
+                        onStatus?.invoke("Server padat (503), coba ulang...")
                         try {
-                            Thread.sleep(600L)
+                            Thread.sleep(500L)
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
-                            return null
+                            return QuizDetectionResult(statusDetail = "Dihentikan")
                         }
                     }
                     callResult.statusCode == 503 || callResult.statusCode == 404 -> {
-                        onStatus?.invoke("Model $model (${callResult.statusCode}), pindah cadangan...")
+                        onStatus?.invoke("Model $model (${callResult.statusCode}), ganti model...")
                         break
                     }
                     callResult.statusCode != null -> {
-                        onStatus?.invoke("Gagal API (HTTP ${callResult.statusCode})")
-                        return null
+                        val msg = "API Error ${callResult.statusCode}"
+                        onStatus?.invoke(msg)
+                        return QuizDetectionResult(
+                            optionCoords = callResult.detection?.optionCoords.orEmpty(),
+                            statusDetail = msg
+                        )
+                    }
+                    callResult.detection != null && callResult.detection.optionCoords.isNotEmpty() -> {
+                        return callResult.detection
                     }
                     else -> {
-                        onStatus?.invoke("Gagal koneksi / respons kosong")
-                        return null
+                        val msg = callResult.errorMessage ?: "Gagal baca respons"
+                        onStatus?.invoke(msg)
+                        return QuizDetectionResult(statusDetail = msg)
                     }
                 }
             }
         }
-        onStatus?.invoke("Semua model gagal merespons")
-        return null
+
+        onStatus?.invoke("Semua model gagal")
+        return QuizDetectionResult(statusDetail = "Semua model gagal")
     }
 
     private data class GeminiCallResult(
-        val answer: String? = null,
-        val statusCode: Int? = null
+        val detection: QuizDetectionResult? = null,
+        val statusCode: Int? = null,
+        val errorMessage: String? = null
     )
 
     private fun requestGemini(
@@ -104,11 +130,17 @@ class ScreenQuizReaderSolver(
             val imagePart = JSONObject().apply {
                 put("inline_data", inlineData)
             }
+            val promptText = """
+                Analisis gambar layar kuis pilihan ganda ini.
+                1. Tentukan jawaban yang paling benar ("A", "B", "C", atau "D").
+                2. Perkirakan posisi titik tengah masing-masing tombol/area pilihan "A", "B", "C", dan "D" pada gambar dalam rasio desimal 0.0 sampai 1.0 (x = horizontal dari kiri ke kanan, y = vertikal dari atas ke bawah).
+                Balas HANYA dengan JSON valid tanpa markdown/backtick, format:
+                {"answer":"B","options":{"A":{"x":0.25,"y":0.72},"B":{"x":0.75,"y":0.72},"C":{"x":0.25,"y":0.84},"D":{"x":0.75,"y":0.84}}}
+                Jika opsi tidak terlihat atau jawaban belum pasti, isi null pada field yang tidak ada.
+            """.trimIndent()
+
             val textPart = JSONObject().apply {
-                put(
-                    "text",
-                    "Baca soal pilihan ganda pada gambar ini dan tentukan opsi yang benar. Jawab HANYA dengan satu huruf saja: A, B, C, atau D."
-                )
+                put("text", promptText)
             }
             val contentObj = JSONObject().apply {
                 put("parts", JSONArray().apply {
@@ -118,7 +150,8 @@ class ScreenQuizReaderSolver(
             }
             val generationConfig = JSONObject().apply {
                 put("temperature", 0.0)
-                put("maxOutputTokens", 16)
+                put("maxOutputTokens", 180)
+                put("responseMimeType", "application/json")
             }
             val payload = JSONObject().apply {
                 put("contents", JSONArray().apply { put(contentObj) })
@@ -128,7 +161,7 @@ class ScreenQuizReaderSolver(
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8_000
-                readTimeout = 10_000
+                readTimeout = 12_000
                 doOutput = true
                 setRequestProperty("x-goog-api-key", apiKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -150,10 +183,17 @@ class ScreenQuizReaderSolver(
             }
 
             val rawText = extractCandidateText(body)
-            val option = extractOptionLetter(rawText)
-            GeminiCallResult(answer = option, statusCode = code)
-        } catch (_: Exception) {
-            GeminiCallResult(statusCode = null)
+            val parsed = parseDetectionResponse(rawText)
+            GeminiCallResult(
+                detection = parsed,
+                statusCode = code,
+                errorMessage = if (parsed.answer == null) "Jawaban belum terdeteksi" else null
+            )
+        } catch (e: Exception) {
+            GeminiCallResult(
+                statusCode = null,
+                errorMessage = e.javaClass.simpleName.takeIf { it.isNotBlank() } ?: "Error jaringan"
+            )
         } finally {
             connection?.disconnect()
         }
@@ -174,11 +214,61 @@ class ScreenQuizReaderSolver(
         return sb.toString().trim()
     }
 
+    private fun parseDetectionResponse(rawText: String): QuizDetectionResult {
+        val cleaned = rawText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+
+        val coordsMap = mutableMapOf<String, Pair<Float, Float>>()
+        var answerLetter: String? = null
+
+        val jsonStart = cleaned.indexOf('{')
+        val jsonEnd = cleaned.lastIndexOf('}')
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            val jsonSlice = cleaned.substring(jsonStart, jsonEnd + 1)
+            try {
+                val obj = JSONObject(jsonSlice)
+                val rawAnswer = obj.optString("answer", "").trim()
+                answerLetter = extractOptionLetter(rawAnswer)
+
+                val optionsObj = obj.optJSONObject("options")
+                if (optionsObj != null) {
+                    for (label in listOf("A", "B", "C", "D")) {
+                        val optObj = optionsObj.optJSONObject(label)
+                            ?: optionsObj.optJSONObject(label.lowercase())
+                        if (optObj != null && optObj.has("x") && optObj.has("y")) {
+                            val xVal = optObj.optDouble("x", Double.NaN)
+                            val yVal = optObj.optDouble("y", Double.NaN)
+                            if (!xVal.isNaN() && !yVal.isNaN()) {
+                                coordsMap[label] = (xVal.toFloat().coerceIn(0.05f, 0.95f)) to
+                                    (yVal.toFloat().coerceIn(0.05f, 0.95f))
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Fallback ke ekstraksi huruf teks jika JSON tidak penuh
+            }
+        }
+
+        if (answerLetter == null) {
+            answerLetter = extractOptionLetter(cleaned)
+        }
+
+        return QuizDetectionResult(
+            answer = answerLetter,
+            optionCoords = coordsMap,
+            statusDetail = if (answerLetter == null) "Jawaban belum terdeteksi" else null
+        )
+    }
+
     private fun extractOptionLetter(text: String): String? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
-        val singleChar = trimmed.uppercase()
-        if (singleChar in listOf("A", "B", "C", "D")) return singleChar
+        val upper = trimmed.uppercase()
+        if (upper in listOf("A", "B", "C", "D")) return upper
 
         val match = Regex("(?:^|[^A-Za-z])([A-Da-d])(?:[^A-Za-z]|$)").find(trimmed)
         return match?.groupValues?.get(1)?.uppercase()
