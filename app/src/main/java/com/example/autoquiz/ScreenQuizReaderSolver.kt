@@ -22,9 +22,9 @@ class ScreenQuizReaderSolver(
 ) {
 
     private val candidateModels = listOf(
-        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite"
+        "gemini-flash-latest"
     )
 
     fun solve(bitmap: Bitmap, onStatus: ((String) -> Unit)? = null): String? {
@@ -138,8 +138,8 @@ class ScreenQuizReaderSolver(
 
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 4_000
-                readTimeout = 6_000
+                connectTimeout = 5_000
+                readTimeout = 9_000
                 doOutput = true
                 setRequestProperty("x-goog-api-key", apiKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -206,9 +206,9 @@ class ScreenQuizReaderSolver(
     }
 
     private fun bitmapToBase64(bitmap: Bitmap): String {
-        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 1024)
+        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 768)
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 65, out)
         if (scaled !== bitmap && !scaled.isRecycled) {
             scaled.recycle()
         }
