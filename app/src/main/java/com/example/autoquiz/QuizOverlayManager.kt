@@ -26,10 +26,14 @@ class QuizOverlayManager(
         wm.defaultDisplay.getRealMetrics(it)
     }
 
+    private val markerSizePx: Int
+        get() = (44 * metrics.density).toInt().coerceAtLeast(80)
+
     private var controlView: View? = null
     private var statusView: TextView? = null
     private var toggleButton: Button? = null
     private val markerViews = mutableMapOf<String, View>()
+    private val markerParams = mutableMapOf<String, WindowManager.LayoutParams>()
 
     private val overlayType: Int
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -90,8 +94,45 @@ class QuizOverlayManager(
         }
     }
 
+    fun updateMarkerPositions(coords: Map<String, Pair<Float, Float>>) {
+        val sizePx = markerSizePx
+        statusView?.post {
+            for ((label, ratio) in coords) {
+                val view = markerViews[label] ?: continue
+                val params = markerParams[label] ?: continue
+
+                val clampedXRatio = ratio.first.coerceIn(0.05f, 0.95f)
+                val clampedYRatio = ratio.second.coerceIn(0.05f, 0.95f)
+                optionCoords[label] = clampedXRatio to clampedYRatio
+
+                params.x = (clampedXRatio * metrics.widthPixels - sizePx / 2f)
+                    .toInt()
+                    .coerceIn(0, (metrics.widthPixels - sizePx).coerceAtLeast(0))
+                params.y = (clampedYRatio * metrics.heightPixels - sizePx / 2f)
+                    .toInt()
+                    .coerceIn(0, (metrics.heightPixels - sizePx).coerceAtLeast(0))
+
+                try {
+                    wm.updateViewLayout(view, params)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    fun setMarkersVisible(visible: Boolean) {
+        val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
+        statusView?.post {
+            markerViews.values.forEach { view ->
+                if (view.visibility != targetVisibility) {
+                    view.visibility = targetVisibility
+                }
+            }
+        }
+    }
+
     private fun createDraggableMarker(label: String, xRatio: Float, yRatio: Float): View {
-        val sizePx = (44 * metrics.density).toInt().coerceAtLeast(80)
+        val sizePx = markerSizePx
         val container = FrameLayout(context)
         val badge = TextView(context).apply {
             text = label
@@ -116,6 +157,8 @@ class QuizOverlayManager(
             x = (xRatio * metrics.widthPixels - sizePx / 2f).toInt().coerceAtLeast(0)
             y = (yRatio * metrics.heightPixels - sizePx / 2f).toInt().coerceAtLeast(0)
         }
+
+        markerParams[label] = params
 
         var initialX = 0
         var initialY = 0
@@ -181,5 +224,6 @@ class QuizOverlayManager(
             }
         }
         markerViews.clear()
+        markerParams.clear()
     }
 }
