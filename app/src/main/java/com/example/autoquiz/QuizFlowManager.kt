@@ -22,7 +22,8 @@ class QuizFlowManager(
 
     @Volatile
     private var running = false
-    private var interval = 1200L
+    private var baseInterval = 2500L
+    private var currentInterval = 2500L
     private var lastValidBitmap: Bitmap? = null
 
     private val loopRunnable = object : Runnable {
@@ -73,12 +74,17 @@ class QuizFlowManager(
 
                             val answer = result.answer
                             if (answer != null) {
+                                currentInterval = baseInterval
                                 onStatusUpdate("Jawaban: $answer")
                                 if (autoClick) {
                                     clickOption(answer)
                                 }
                             } else {
-                                onStatusUpdate(result.statusDetail ?: "Jawaban belum terdeteksi")
+                                val detail = result.statusDetail ?: "Jawaban belum terdeteksi"
+                                if (detail.contains("429")) {
+                                    currentInterval = (currentInterval + 1500L).coerceAtMost(6500L)
+                                }
+                                onStatusUpdate(detail)
                             }
                         }
                     } catch (e: Exception) {
@@ -89,12 +95,12 @@ class QuizFlowManager(
                         }
                         inFlight.set(false)
                         if (running) {
-                            handler.postDelayed(this, interval)
+                            handler.postDelayed(this, currentInterval)
                         }
                     }
                 }
             } else if (running) {
-                handler.postDelayed(this, interval)
+                handler.postDelayed(this, currentInterval)
             }
         }
     }
@@ -115,10 +121,11 @@ class QuizFlowManager(
         service.tapAt(x, y)
     }
 
-    fun startLoop(intervalMs: Long = 1200L) {
+    fun startLoop(intervalMs: Long = 2500L) {
         if (running) return
         running = true
-        interval = intervalMs
+        baseInterval = intervalMs.coerceAtLeast(1500L)
+        currentInterval = baseInterval
         handler.removeCallbacks(loopRunnable)
         handler.post(loopRunnable)
     }
