@@ -56,94 +56,41 @@ class ScreenQuizReaderSolver(
         }
 
         val base64Image = bitmapToBase64(bitmap)
-        var collectedCoords = emptyMap<String, Pair<Float, Float>>()
-        var sawRateLimit = false
 
         for (model in candidateModels) {
-            var attempt = 0
-            while (attempt < 2) {
-                attempt++
-                val callResult = requestGemini(
-                    model = model,
-                    apiKey = cleanKey,
-                    base64Image = base64Image
-                )
+            onStatus?.invoke("Cek $model...")
+            val callResult = requestGemini(
+                model = model,
+                apiKey = cleanKey,
+                base64Image = base64Image
+            )
 
-                val currentCoords = callResult.detection?.optionCoords.orEmpty()
-                if (currentCoords.isNotEmpty()) {
-                    collectedCoords = currentCoords
+            when {
+                callResult.detection != null && callResult.detection.answer != null -> {
+                    return callResult.detection
                 }
-
-                when {
-                    callResult.detection != null && callResult.detection.answer != null -> {
-                        return callResult.detection.copy(
-                            optionCoords = if (currentCoords.isNotEmpty()) currentCoords else collectedCoords
-                        )
-                    }
-                    callResult.statusCode == 503 && attempt == 1 -> {
-                        onStatus?.invoke("Server padat (503), coba ulang...")
-                        try {
-                            Thread.sleep(500L)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            return QuizDetectionResult(
-                                optionCoords = collectedCoords,
-                                statusDetail = "Dihentikan"
-                            )
-                        }
-                    }
-                    callResult.statusCode == 503 || callResult.statusCode == 404 -> {
-                        onStatus?.invoke("Model $model (${callResult.statusCode}), ganti model...")
-                        break
-                    }
-                    callResult.statusCode == 429 -> {
-                        sawRateLimit = true
-                        onStatus?.invoke("Limit API (429), ganti model/jeda...")
-                        try {
-                            Thread.sleep(1500L)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            return QuizDetectionResult(
-                                optionCoords = collectedCoords,
-                                statusDetail = "API Error 429"
-                            )
-                        }
-                        break
-                    }
-                    callResult.statusCode != null -> {
-                        val msg = "API Error ${callResult.statusCode}"
-                        onStatus?.invoke(msg)
-                        return QuizDetectionResult(
-                            optionCoords = collectedCoords,
-                            statusDetail = msg
-                        )
-                    }
-                    collectedCoords.isNotEmpty() -> {
-                        val msg = callResult.errorMessage ?: "Jawaban belum terdeteksi"
-                        onStatus?.invoke(msg)
-                        return QuizDetectionResult(
-                            optionCoords = collectedCoords,
-                            statusDetail = msg
-                        )
-                    }
-                    else -> {
-                        val msg = callResult.errorMessage ?: "Gagal baca respons"
-                        onStatus?.invoke(msg)
-                        return QuizDetectionResult(
-                            optionCoords = collectedCoords,
-                            statusDetail = msg
-                        )
-                    }
+                callResult.statusCode == 503 || callResult.statusCode == 404 -> {
+                    continue
+                }
+                callResult.statusCode == 429 -> {
+                    onStatus?.invoke("API Error 429")
+                    return QuizDetectionResult(statusDetail = "API Error 429")
+                }
+                callResult.statusCode != null -> {
+                    val msg = "API Error ${callResult.statusCode}"
+                    onStatus?.invoke(msg)
+                    return QuizDetectionResult(statusDetail = msg)
+                }
+                else -> {
+                    val msg = callResult.errorMessage ?: "Gagal baca respons"
+                    onStatus?.invoke(msg)
+                    return QuizDetectionResult(statusDetail = msg)
                 }
             }
         }
 
-        val finalMsg = if (sawRateLimit) "API Error 429" else "Semua model gagal"
-        onStatus?.invoke(finalMsg)
-        return QuizDetectionResult(
-            optionCoords = collectedCoords,
-            statusDetail = finalMsg
-        )
+        onStatus?.invoke("Semua model gagal")
+        return QuizDetectionResult(statusDetail = "Semua model gagal")
     }
 
     private data class GeminiCallResult(
@@ -168,17 +115,11 @@ class ScreenQuizReaderSolver(
             val imagePart = JSONObject().apply {
                 put("inline_data", inlineData)
             }
-            val promptText = """
-                Analisis gambar layar kuis pilihan ganda ini.
-                1. Tentukan jawaban yang paling benar ("A", "B", "C", atau "D").
-                2. Perkirakan posisi titik tengah masing-masing tombol/area pilihan "A", "B", "C", dan "D" pada gambar dalam rasio desimal 0.0 sampai 1.0 (x = horizontal dari kiri ke kanan, y = vertikal dari atas ke bawah).
-                Balas HANYA dengan JSON valid tanpa markdown/backtick, format:
-                {"answer":"B","options":{"A":{"x":0.25,"y":0.72},"B":{"x":0.75,"y":0.72},"C":{"x":0.25,"y":0.84},"D":{"x":0.75,"y":0.84}}}
-                Jika opsi tidak terlihat atau jawaban belum pasti, isi null pada field yang tidak ada.
-            """.trimIndent()
-
             val textPart = JSONObject().apply {
-                put("text", promptText)
+                put(
+                    "text",
+                    "Jawab soal pilihan ganda pada gambar ini. Balas HANYA dengan satu huruf kapital saja: A, B, C, atau D."
+                )
             }
             val contentObj = JSONObject().apply {
                 put("parts", JSONArray().apply {
@@ -188,8 +129,7 @@ class ScreenQuizReaderSolver(
             }
             val generationConfig = JSONObject().apply {
                 put("temperature", 0.0)
-                put("maxOutputTokens", 180)
-                put("responseMimeType", "application/json")
+                put("maxOutputTokens", 16)
             }
             val payload = JSONObject().apply {
                 put("contents", JSONArray().apply { put(contentObj) })
@@ -198,8 +138,8 @@ class ScreenQuizReaderSolver(
 
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 12_000
+                connectTimeout = 4_000
+                readTimeout = 6_000
                 doOutput = true
                 setRequestProperty("x-goog-api-key", apiKey)
                 setRequestProperty("Content-Type", "application/json")
@@ -221,11 +161,14 @@ class ScreenQuizReaderSolver(
             }
 
             val rawText = extractCandidateText(body)
-            val parsed = parseDetectionResponse(rawText)
+            val option = extractOptionLetter(rawText)
             GeminiCallResult(
-                detection = parsed,
+                detection = QuizDetectionResult(
+                    answer = option,
+                    statusDetail = if (option == null) "Jawaban belum terdeteksi" else null
+                ),
                 statusCode = code,
-                errorMessage = if (parsed.answer == null) "Jawaban belum terdeteksi" else null
+                errorMessage = if (option == null) "Jawaban belum terdeteksi" else null
             )
         } catch (e: Exception) {
             GeminiCallResult(
@@ -252,56 +195,6 @@ class ScreenQuizReaderSolver(
         return sb.toString().trim()
     }
 
-    private fun parseDetectionResponse(rawText: String): QuizDetectionResult {
-        val cleaned = rawText
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-
-        val coordsMap = mutableMapOf<String, Pair<Float, Float>>()
-        var answerLetter: String? = null
-
-        val jsonStart = cleaned.indexOf('{')
-        val jsonEnd = cleaned.lastIndexOf('}')
-        if (jsonStart >= 0 && jsonEnd > jsonStart) {
-            val jsonSlice = cleaned.substring(jsonStart, jsonEnd + 1)
-            try {
-                val obj = JSONObject(jsonSlice)
-                val rawAnswer = obj.optString("answer", "").trim()
-                answerLetter = extractOptionLetter(rawAnswer)
-
-                val optionsObj = obj.optJSONObject("options")
-                if (optionsObj != null) {
-                    for (label in listOf("A", "B", "C", "D")) {
-                        val optObj = optionsObj.optJSONObject(label)
-                            ?: optionsObj.optJSONObject(label.lowercase())
-                        if (optObj != null && optObj.has("x") && optObj.has("y")) {
-                            val xVal = optObj.optDouble("x", Double.NaN)
-                            val yVal = optObj.optDouble("y", Double.NaN)
-                            if (!xVal.isNaN() && !yVal.isNaN()) {
-                                coordsMap[label] = (xVal.toFloat().coerceIn(0.05f, 0.95f)) to
-                                    (yVal.toFloat().coerceIn(0.05f, 0.95f))
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Fallback ke ekstraksi huruf teks jika JSON tidak penuh
-            }
-        }
-
-        if (answerLetter == null) {
-            answerLetter = extractOptionLetter(cleaned)
-        }
-
-        return QuizDetectionResult(
-            answer = answerLetter,
-            optionCoords = coordsMap,
-            statusDetail = if (answerLetter == null) "Jawaban belum terdeteksi" else null
-        )
-    }
-
     private fun extractOptionLetter(text: String): String? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
@@ -313,9 +206,9 @@ class ScreenQuizReaderSolver(
     }
 
     private fun bitmapToBase64(bitmap: Bitmap): String {
-        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 1280)
+        val scaled = scaleDownIfNeeded(bitmap, maxDimension = 1024)
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
         if (scaled !== bitmap && !scaled.isRecycled) {
             scaled.recycle()
         }
