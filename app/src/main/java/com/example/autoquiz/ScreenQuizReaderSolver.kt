@@ -56,6 +56,8 @@ class ScreenQuizReaderSolver(
         }
 
         val base64Image = bitmapToBase64(bitmap)
+        var collectedCoords = emptyMap<String, Pair<Float, Float>>()
+        var sawRateLimit = false
 
         for (model in candidateModels) {
             var attempt = 0
@@ -67,9 +69,16 @@ class ScreenQuizReaderSolver(
                     base64Image = base64Image
                 )
 
+                val currentCoords = callResult.detection?.optionCoords.orEmpty()
+                if (currentCoords.isNotEmpty()) {
+                    collectedCoords = currentCoords
+                }
+
                 when {
                     callResult.detection != null && callResult.detection.answer != null -> {
-                        return callResult.detection
+                        return callResult.detection.copy(
+                            optionCoords = if (currentCoords.isNotEmpty()) currentCoords else collectedCoords
+                        )
                     }
                     callResult.statusCode == 503 && attempt == 1 -> {
                         onStatus?.invoke("Server padat (503), coba ulang...")
@@ -77,35 +86,64 @@ class ScreenQuizReaderSolver(
                             Thread.sleep(500L)
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
-                            return QuizDetectionResult(statusDetail = "Dihentikan")
+                            return QuizDetectionResult(
+                                optionCoords = collectedCoords,
+                                statusDetail = "Dihentikan"
+                            )
                         }
                     }
                     callResult.statusCode == 503 || callResult.statusCode == 404 -> {
                         onStatus?.invoke("Model $model (${callResult.statusCode}), ganti model...")
                         break
                     }
+                    callResult.statusCode == 429 -> {
+                        sawRateLimit = true
+                        onStatus?.invoke("Limit API (429), ganti model/jeda...")
+                        try {
+                            Thread.sleep(1500L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return QuizDetectionResult(
+                                optionCoords = collectedCoords,
+                                statusDetail = "API Error 429"
+                            )
+                        }
+                        break
+                    }
                     callResult.statusCode != null -> {
                         val msg = "API Error ${callResult.statusCode}"
                         onStatus?.invoke(msg)
                         return QuizDetectionResult(
-                            optionCoords = callResult.detection?.optionCoords.orEmpty(),
+                            optionCoords = collectedCoords,
                             statusDetail = msg
                         )
                     }
-                    callResult.detection != null && callResult.detection.optionCoords.isNotEmpty() -> {
-                        return callResult.detection
+                    collectedCoords.isNotEmpty() -> {
+                        val msg = callResult.errorMessage ?: "Jawaban belum terdeteksi"
+                        onStatus?.invoke(msg)
+                        return QuizDetectionResult(
+                            optionCoords = collectedCoords,
+                            statusDetail = msg
+                        )
                     }
                     else -> {
                         val msg = callResult.errorMessage ?: "Gagal baca respons"
                         onStatus?.invoke(msg)
-                        return QuizDetectionResult(statusDetail = msg)
+                        return QuizDetectionResult(
+                            optionCoords = collectedCoords,
+                            statusDetail = msg
+                        )
                     }
                 }
             }
         }
 
-        onStatus?.invoke("Semua model gagal")
-        return QuizDetectionResult(statusDetail = "Semua model gagal")
+        val finalMsg = if (sawRateLimit) "API Error 429" else "Semua model gagal"
+        onStatus?.invoke(finalMsg)
+        return QuizDetectionResult(
+            optionCoords = collectedCoords,
+            statusDetail = finalMsg
+        )
     }
 
     private data class GeminiCallResult(
