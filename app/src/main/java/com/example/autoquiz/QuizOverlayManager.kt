@@ -18,7 +18,8 @@ import android.widget.TextView
 class QuizOverlayManager(
     private val context: Context,
     private val optionCoords: MutableMap<String, Pair<Float, Float>>,
-    private val onToggleAuto: () -> Unit
+    private val onCheckOnce: () -> Unit,
+    private val onToggleAuto: (() -> Unit)? = null
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val metrics = DisplayMetrics().also {
@@ -31,7 +32,7 @@ class QuizOverlayManager(
 
     private var controlView: View? = null
     private var statusView: TextView? = null
-    private var toggleButton: Button? = null
+    private var actionButton: Button? = null
     private val markerViews = mutableMapOf<String, View>()
 
     private val overlayType: Int
@@ -64,9 +65,12 @@ class QuizOverlayManager(
         val btn = Button(context).apply {
             text = "CEK"
             textSize = 12f
-            setOnClickListener { onToggleAuto() }
+            setOnClickListener {
+                onCheckOnce()
+                onToggleAuto?.invoke()
+            }
         }
-        toggleButton = btn
+        actionButton = btn
 
         panel.addView(tv)
         panel.addView(btn)
@@ -161,8 +165,8 @@ class QuizOverlayManager(
     }
 
     fun setRunningState(running: Boolean) {
-        toggleButton?.post {
-            toggleButton?.text = if (running) "CEK..." else "CEK"
+        actionButton?.post {
+            actionButton?.text = if (running) "CEK..." else "CEK"
         }
     }
 
@@ -175,7 +179,7 @@ class QuizOverlayManager(
         }
         controlView = null
         statusView = null
-        toggleButton = null
+        actionButton = null
 
         markerViews.values.forEach { view ->
             try {
